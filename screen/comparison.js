@@ -4,6 +4,12 @@ const results={valid:'有效',missed:'无响应',quality:'信号弱',late:'超�
 const direction={left:'左侧在本次对照中领先',right:'右侧在本次对照中领先',tie:'两侧结果相同',
   insufficient:'有效样本不足，无法判断'};
 
+function note(conclusion) {
+  if(!conclusion||conclusion.independent) return null;
+  return p('独立操作还差 '+conclusion.missing+' 条（有效还差 '+conclusion.missingValid+
+    ' 条），不能据此形成结论；具名协助只作参考。',{class:'problem'});
+}
+
 export function displayComparison(host,data) {
   const title=heading(3,'体验对照',{'data-comparison':String(data.comparable)});
   if(!data.comparable) {
@@ -11,6 +17,8 @@ export function displayComparison(host,data) {
     return;
   }
   host.replaceChildren(title,p(direction[data.outcome],{'data-outcome':data.outcome}),
+    ...(note(data.conclusions?.left)?[note(data.conclusions.left)]:[]),
+    ...(note(data.conclusions?.right)?[note(data.conclusions.right)]:[]),
     p('共同纳入 '+data.common+' 条 · 双侧有效 '+data.numberOfSharedSuccesses+' 条'),
     p('有效率 '+data.rates.left+'% / '+data.rates.right+'%'),
     p('有效响应中位数 '+data.latency.left+' ms / '+data.latency.right+' ms'),

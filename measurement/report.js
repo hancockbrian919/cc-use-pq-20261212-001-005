@@ -72,7 +72,12 @@ export function markdown(report) {
       '### 请求时间线','',...trafficTable(variant),'');
   }
   lines.push('## 体验核对','','签发记录 '+split.outcome.records.length+' 份。',
-    '样机领取响应中断后通过原操作号确认。两种构建的采样、领用与对照结果一致。','');
+    '样机领取响应中断后通过原操作号确认。两种构建的采样、领用与对照结果一致。','',
+    '### 顾问协助交接','',
+    '拆包版从打开协助到显示本次分段结果额外脚本与数据实传合计 '+
+      format(split.outcome.handoff.total)+' 字节（上限 13,000），选中记录前未请求历史档案。',
+    '交接后独立样本 '+split.outcome.handoff.assist.independence.considered+' 条，还差 '+
+      split.outcome.handoff.assist.independence.shortfall.samples+' 条，具名协助不计入门槛。','');
   return lines.join('\n');
 }
 

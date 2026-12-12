@@ -168,3 +168,46 @@ test('browser measurement retains failures, phase offsets and layout windows',()
   assert.equal(kind('/chunks/samples.js'),'script');
   assert.ok(Math.abs(stability([{at:0,value:.03},{at:600,value:.04},{at:2000,value:.06}])-.07)<1e-9);
 });
+
+test('handoff endpoints gate assistance to the gesture task and keep reference below the independent bar',async t=>{
+  const {origin,send,post}=await application(t);
+  const idle=await post('north','assist-begin','assist-too-early',{revision:0,advisor:'林顾问',kind:'operate',from:4,through:10});
+  assert.equal(idle.status,409);
+  assert.equal(idle.body.code,'idle');
+  const caption=await post('north','choose','choose-captions',{device:'iris-east',scenario:'captions',revision:0});
+  assert.equal(caption.status,201);
+  const blocked=await post('north','assist-begin','assist-captions',{revision:1,advisor:'林顾问',kind:'operate',from:4,through:10});
+  assert.equal(blocked.status,409);
+  assert.equal(blocked.body.code,'assist_unavailable');
+  assert.equal((await post('north','cancel','release-captions',{revision:1})).status,201);
+
+  const choose=await post('south','choose','choose-table',{device:'loop',scenario:'gestures',revision:0});
+  assert.equal(choose.status,201);
+  const begin=await post('south','assist-begin','handoff-begin',{revision:1,advisor:'周顾问',kind:'operate',from:0,through:13});
+  assert.equal(begin.status,201);
+  assert.equal(begin.body.assist.id,'A1');
+  const read=await send('/api/room/south/assist');
+  assert.equal(read.status,200);
+  assert.equal(read.body.open,'A1');
+  assert.equal(read.body.independence.sufficient,false);
+  const stillOpen=await post('south','sign','subject-early',{revision:2});
+  assert.equal(stillOpen.status,409);
+  assert.equal(stillOpen.body.code,'assist_open');
+  const keep=await post('south','assist-end','handoff-keep',{revision:2,outcome:'kept',from:0,through:13});
+  assert.equal(keep.status,201);
+  const subject=await post('south','sign','subject-sign',{revision:3});
+  assert.equal(subject.status,409);
+  assert.equal(subject.body.code,'assist_open');
+  const late=await post('south','sign','advisor-sign',{revision:3,actor:'周顾问'});
+  assert.equal(late.status,201);
+  const record=await send('/api/record/'+late.body.record);
+  assert.equal(record.status,200);
+  assert.deepEqual(record.body.actors,{signer:'周顾问',completion:'reference'});
+  assert.equal(record.body.independence.sufficient,false);
+  const slip=await fetch('http://127.0.0.1:'+new URL(origin).port+'/api/record/'+late.body.record+'.txt');
+  const text=await slip.text();
+  assert.ok(text.includes('具名协助'));
+  const replay=await post('south','sign','advisor-sign',{revision:3,actor:'周顾问'});
+  assert.equal(replay.status,200);
+  assert.equal(replay.body.reused,true);
+});

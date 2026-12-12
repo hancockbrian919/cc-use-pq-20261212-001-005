@@ -12,12 +12,13 @@ import {markdown} from './report.js';
 const manifest=JSON.parse(await readFile('dist/manifest.json','utf8'));
 const browser=await chromium.launch({args:['--no-sandbox','--disable-dev-shm-usage']});
 const featureStages={
-  room:'open',trial:'claim',samples:'sample',archive:'signature',comparison:'comparison',timeline:'timeline', 'unit-index':'inventory','unit-detail':'inspection',
+  room:'open',trial:'claim',samples:'sample',archive:'signature',comparison:'comparison',timeline:'timeline', 'unit-index':'inventory','unit-detail':'inspection',handoff:'handoff',
 };
 const requests={
   '/api/room/north':'open',
   '/api/room/north/devices':'open',
   '/api/room/north/sample':'sample',
+  '/api/room/wide/assist':'handoff',
   '/api/records':'signature',
   '/api/record/north-4':'signature',
   '/api/compare':'comparison',
@@ -73,7 +74,11 @@ async function visit(variant) {
 try {
   const single=await visit('single');
   const split=await visit('split');
-  assert.deepEqual(split.outcome,single.outcome);
+  const parity=({handoff,...rest})=>rest;
+  assert.deepEqual(parity(split.outcome),parity(single.outcome));
+  assert.deepEqual(split.outcome.handoff.assist,single.outcome.handoff.assist);
+  assert.ok(split.outcome.handoff.total<=13000,'协助交接分段流量 '+split.outcome.handoff.total);
+  assert.ok(split.outcome.handoff.javascript>0);
   assert.ok(split.buckets.entry.script.wire<single.buckets.entry.script.wire*.7);
   const report={chromium:browser.version(),standard,single,split};
   const folder=resolve(process.env.BENCH_REPORT||'dist/report');
@@ -82,9 +87,10 @@ try {
   await writeFile(resolve(folder,'comparison.md'),markdown(report));
   for(const [variant,value] of Object.entries({single,split})) {
     console.log(variant,JSON.stringify({startup:value.buckets.entry,phases:value.buckets,layout:value.layout,
-      comparison:value.outcome.comparison.rates,records:value.outcome.records.length,requests:value.waterfall.length}));
+      comparison:value.outcome.comparison.rates,records:value.outcome.records.length,
+      handoff:value.outcome.handoff.total,requests:value.waterfall.length}));
   }
-  console.log('分阶段流量、真实领用冲突、丢失回执、双记录对照均通过');
+  console.log('分阶段流量、顾问协助交接、真实领用冲突、丢失回执、双记录对照均通过');
 } finally {
   await browser.close();
 }

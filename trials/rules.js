@@ -1,5 +1,5 @@
 import {scenarioBy,deviceBy,deskBy,compatibility} from '../devices/catalog.js';
-import {observations} from './analysis.js';
+import {independence} from './analysis.js';
 
 export class Problem extends Error {
   constructor(status, code, message, details={}) {
@@ -66,7 +66,60 @@ export function choose(trial, input, occupied) {
 export function attempt(trial,window) {
   requireHeld(trial);
   const scenario=requireScenario(trial.scenario);
-  return observations(scenario,requireUnit(trial.device),windowFor(scenario,window));
+  return independence(scenario,requireUnit(trial.device),windowFor(scenario,window),trial.assists??[]);
+}
+
+function assistAllowed(trial) {
+  const scenario=requireScenario(trial.scenario);
+  ensure(scenario.assist,409,'assist_unavailable','这个任务不接受顾问协助');
+  return scenario;
+}
+
+function advisorName(raw) {
+  return typeof raw==='string' ? raw.trim() : '';
+}
+
+export function assistBegin(trial,input) {
+  requireHeld(trial);
+  const scenario=assistAllowed(trial);
+  ensure(!(trial.assists??[]).some(segment=>segment.state==='open'),409,'assist_open',
+    '已有一段协助尚未交还');
+  const advisor=advisorName(input.advisor);
+  ensure(advisor&&advisor.length<=40,422,'advisor','请填写协助顾问姓名');
+  ensure(input.kind==='operate'||input.kind==='explain',422,'assist_kind',
+    '协助方式须为操作或仅解释');
+  const period=windowFor(scenario,input);
+  const count=(trial.assists??[]).length;
+  const segment={id:'A'+(count+1),advisor,kind:input.kind,...period,state:'open',
+    eligible:[{actor:'subject',completion:'independent'}]};
+  return {
+    next:{...trial,assists:[...(trial.assists??[]),segment]},
+    assist:segment,
+  };
+}
+
+export function assistEnd(trial,input) {
+  requireHeld(trial);
+  const scenario=assistAllowed(trial);
+  const segments=trial.assists??[];
+  const open=segments.find(segment=>segment.state==='open');
+  ensure(open,409,'assist_idle','当前没有待交还的协助');
+  const outcome=input.outcome;
+  ensure(outcome==='returned'||outcome==='kept',422,'assist_outcome',
+    '请选择交还本人或仍在顾问处');
+  ensure(outcome==='returned'||open.kind==='operate',422,'assist_outcome',
+    '仅解释未触碰设备的时段不涉及持用样机，只能交还本人');
+  const period=windowFor(scenario,input);
+  const updated=segments.map(segment=>segment.id===open.id ? {
+    ...segment,from:period.from,through:period.through,state:outcome,
+    eligible:outcome==='returned'
+      ? [{actor:'subject',completion:'independent'}]
+      : [{actor:segment.advisor,completion:'reference'}],
+  } : segment);
+  return {
+    next:{...trial,assists:updated},
+    assist:{...updated.find(segment=>segment.id===open.id)},
+  };
 }
 
 export function adjust(trial,input) {

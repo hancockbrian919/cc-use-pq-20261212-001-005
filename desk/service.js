@@ -1,12 +1,13 @@
 import {availableScenarios,suggestions} from '../devices/catalog.js';
-import {adjust,attempt,choose,ensure,requireDesk,requireHeld,requireScenario,requireUnit,versionIs} from '../trials/rules.js';
+import {adjust,assistBegin,assistEnd,attempt,choose,ensure,requireDesk,requireHeld,requireScenario,requireUnit,versionIs} from '../trials/rules.js';
 import {compare,indexRecord,print,sign} from '../trials/records.js';
-import {bands} from '../trials/analysis.js';
+import {bands,observations} from '../trials/analysis.js';
+import {assistView,eligibility} from '../trials/assistance.js';
 import {openStore} from './store.js';
 import {deviceIndex,unitOverview} from '../devices/inspection.js';
 
 function clear(trial) {
-  return {...trial,state:'idle',scenario:null,device:null,window:null};
+  return {...trial,state:'idle',scenario:null,device:null,window:null,assists:[]};
 }
 
 export function experience(path,clock=()=>new Date()) {
@@ -22,15 +23,29 @@ export function experience(path,clock=()=>new Date()) {
   function work(id) {
     const {history,...row}=store.group(id);
     const desk=requireDesk(id);
-    return {...row,desk:desk.title,scenarios:availableScenarios(desk)};
+    const scenario=row.scenario?requireScenario(row.scenario):null;
+    return {...row,desk:desk.title,scenarios:availableScenarios(desk),
+      assistAllowed:Boolean(scenario?.assist)};
   }
   function devices(id,scenario) {
     return suggestions(requireDesk(id),requireScenario(scenario),occupied(id));
   }
   function sample(id,input) {
     const row=store.group(id);
-    const result = attempt(row,input);
-    return {...result,bands:bands(requireScenario(row.scenario),result),revision:row.revision};
+    const result=attempt(row,input);
+    const scenario=requireScenario(row.scenario);
+    const assists=row.assists??[];
+    return {...result,bands:bands(scenario,result),revision:row.revision,
+      ...(assists.length?{
+        eligible:eligibility(assists,result.sufficient),
+        referenceSufficient:observations(scenario,requireUnit(row.device),result.window).sufficient,
+      }:{}),
+    };
+  }
+  function assist(id) {
+    const row=store.group(id);
+    requireHeld(row);
+    return assistView(row,requireScenario(row.scenario),requireUnit(row.device));
   }
   function dispatch(id,kind,key,input) {
     return store.mutate(id,kind,key,input,trial=>{
@@ -38,18 +53,27 @@ export function experience(path,clock=()=>new Date()) {
       const at=clock().toISOString();
       let next;
       let document;
+      let outcome=null;
       if (kind==='choose') next=choose(trial,input,occupied(id));
       else if (kind==='window') next=adjust(trial,input);
-      else if (kind==='cancel') {
+      else if (kind==='assist-begin') {
+        const began=assistBegin(trial,input);
+        next=began.next;
+        outcome=began.assist;
+      } else if (kind==='assist-end') {
+        const ended=assistEnd(trial,input);
+        next=ended.next;
+        outcome=ended.assist;
+      } else if (kind==='cancel') {
         requireHeld(trial);
         next=clear(trial);
       } else {
         ensure(kind==='sign',404,'action','没有该办理动作');
-        document=sign(trial,id+'-'+(trial.revision+1),at);
+        document=sign(trial,input,id+'-'+(trial.revision+1),at);
         next={...clear(trial),lastCode:document.code};
       }
       const history=[...trial.history,{kind,at,old:trial.device,device:next.device,record:document?.code??null}];
-      return {next:{...next,history,revision:trial.revision+1},document};
+      return {next:{...next,history,revision:trial.revision+1},document,assist:outcome};
     });
   }
   function inventory(filter) {
@@ -62,7 +86,7 @@ export function experience(path,clock=()=>new Date()) {
     return unitOverview(store.all()).find(row => row.id === id);
   }
   return {
-    rooms,work,devices,sample,dispatch,inventory,inspect,
+    rooms,work,devices,sample,assist,dispatch,inventory,inspect,
     timeline:id=>store.group(id).history,
     signed:store.signed,
     records:()=>store.records().map(indexRecord),

@@ -32,9 +32,9 @@ export const scenarios = [
   {id:'navigation',title:'沿导览路线查看转向提示',mode:'display',skills:['direction'],
     minutes:3,space:'walking',charge:27,range:19,minSamples:5,minQuality:78,maxLatency:620,
     story:'沿标记的室内路线走动，核对转向提示漏报及重新出现。'},
-  {id:'gestures',title:'免触控翻阅展板',mode:'gesture',skills:['tap'],
+  {id:'gestures',title:'免触控翻阅展板',mode:'gesture',skills:['tap'],assist:true,
     minutes:2,space:'table',charge:20,range:22,minSamples:4,minQuality:70,maxLatency:650,
-    story:'坐在体验桌边依次前后翻阅，通过合成事件复核响应。'},
+    story:'坐在体验桌边依次前后翻阅，通过合成事件复核响应。顾问可在桌边调整指环并接手一段。'},
 ];
 
 export const units = [

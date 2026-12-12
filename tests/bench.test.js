@@ -42,7 +42,9 @@ function operator(model,room) {
     choose:(device,scenario='captions')=>run('choose',{device,scenario}),
     window:(from,through)=>run('window',{from,through}),
     cancel:()=>run('cancel'),
-    sign:()=>run('sign'),
+    sign:(fields={})=>run('sign',fields),
+    start:(advisor,kind,from,through)=>run('assist-begin',{advisor,kind,from,through}),
+    stop:(outcome,from,through)=>run('assist-end',{outcome,from,through}),
   };
 }
 
@@ -389,4 +391,191 @@ test('revision checks and receipt survive a reopen on the native SQLite database
   assert.equal(last.inspect('iris-east').holder,null);
   assert.equal(last.dispatch('north','sign','persist-sign',{revision:1}).record,'north-2');
   assert.equal(last.records().length,1);
+});
+
+test('advisor handoff only exists on scenarios that allow assistance',t=>{
+  const model=fixture(t);
+  const op=operator(model,'north');
+  op.choose('iris-east','captions');
+  assert.equal(model.work('north').assistAllowed,false);
+  refused('assist_unavailable',()=>op.start('林顾问','operate',4,10));
+  refused('assist_unavailable',()=>op.stop('returned',4,10));
+  op.cancel();
+  op.choose('sparrow','navigation');
+  const south=operator(model,'south');
+  south.choose('loop','gestures');
+  assert.equal(model.work('south').assistAllowed,true);
+  refused('advisor',()=>south.start('', 'operate',4,10));
+  refused('assist_kind',()=>south.start('林顾问','watch',4,10));
+  refused('window',()=>south.start('林顾问','operate',10,4));
+  refused('window',()=>south.start('林顾问','operate',0,23));
+});
+
+test('handoff segment is excluded from independent evidence only when the advisor operated',t=>{
+  const model=fixture(t);
+  const op= operator(model,'south');
+  op.choose('loop','gestures');
+  assert.deepEqual(model.work('south').assists,[]);
+  const began=op.start('林顾问','operate',4,10);
+  assert.equal(began.assist.id,'A1');
+  assert.equal(model.assist('south').open,'A1');
+  assert.deepEqual(model.assist('south').independence.shortfall,{samples:0,valid:0});
+  refused('assist_open',()=>op.start('王顾问','operate',0,3));
+  op.stop('returned',4,10);
+  const assist=model.assist('south');
+  assert.equal(assist.open,null);
+  assert.equal(assist.independence.considered,4);
+  assert.deepEqual(assist.advisors,['林顾问']);
+  assert.equal(assist.independence.omitted,2);
+});
+
+test('returned handoff lets the subject sign with independently sufficient evidence',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('林顾问','operate',4,10);
+  op.stop('returned',4,10);
+  const signed=op.sign();
+  const record=model.signed(signed.record);
+  assert.equal(record.independence.considered,4);
+  assert.equal(record.independence.sufficient,true);
+  assert.deepEqual(record.actors,{signer:'subject',completion:'independent'});
+  assert.deepEqual(record.eligible,[{actor:'subject',completion:'independent'}]);
+  assert.deepEqual(record.assistance.advisors,['林顾问']);
+  assert.ok(model.printable(signed.record).includes('本人独立样本 4 条'));
+  assert.ok(model.printable(signed.record).includes('仅作参考'));
+});
+
+test('returned handoff with too few independent samples cannot be signed as subject',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('林顾问','operate',0,13);
+  op.stop('returned',0,13);
+  const assist=model.assist('south');
+  assert.equal(assist.independence.considered,3);
+  assert.deepEqual(assist.independence.shortfall,{samples:1,valid:0});
+  refusesSubject: {
+    assert.throws(()=>op.sign(),error=>{
+      assert.equal(error.code,'insufficient');
+      assert.deepEqual(error.details.shortfall,{samples:1,valid:0});
+      return true;
+    });
+  }
+  assert.equal(model.work('south').state,'held');
+  assert.equal(model.inspect('loop').holder.id,'south');
+  assert.deepEqual(model.records(),[]);
+});
+
+test('a late advisor confirmation after return is rejected while the subject may still sign',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('林顾问','operate',4,10);
+  op.stop('returned',4,10);
+  refused('late_confirm',()=>op.sign({actor:'林顾问'}));
+  refused('not_eligible',()=>op.sign({actor:'王顾问'}));
+  assert.equal(model.work('south').state,'held');
+  const signed=op.sign({actor:'subject'});
+  assert.equal(model.signed(signed.record).actors.completion,'independent');
+});
+
+test('while the advisor still holds the unit the subject cannot sign but the advisor can record reference',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('林顾问','operate',0,13);
+  assert.equal(model.assist('south').open,'A1');
+  refused('assist_open',()=>op.sign());
+  const late=op.stop('kept',0,13);
+  assert.equal(late.assist.state,'kept');
+  const signed=op.sign({actor:'林顾问'});
+  const record=model.signed(signed.record);
+  assert.deepEqual(record.actors,{signer:'林顾问',completion:'reference'});
+  assert.equal(record.independence.sufficient,false);
+  assert.deepEqual(record.eligible,[{actor:'林顾问',completion:'reference'}]);
+  assert.equal(record.summary.considered,6);
+  assert.equal(model.inspect('loop').holder,null);
+  refused('unit',()=>op.sign({actor:'林顾问'}));
+});
+
+test('explanation handoff that never touched the device still verifies as subject operation',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('张顾问','explain',0,22);
+  op.stop('returned',0,22);
+  const sample=model.sample('south',{from:0,through:22});
+  assert.equal(sample.considered,6);
+  const signed=op.sign();
+  const record=model.signed(signed.record);
+  assert.equal(record.independence.considered,6);
+  assert.equal(record.independence.omitted,0);
+  assert.deepEqual(record.handoff.map(segment=>[segment.advisor,segment.kind,segment.state]),
+    [['张顾问','explain','returned']]);
+  assert.equal(record.assistance,undefined);
+  assert.deepEqual(record.actors,{signer:'subject',completion:'independent'});
+  assert.deepEqual(record.eligible,[{actor:'subject',completion:'independent'}]);
+});
+
+test('reference-signed record never wins a comparison and reports the independent gap',t=>{
+  const model=fixture(t);
+  const reference=operator(model,'south');
+  reference.choose('loop','gestures');
+  reference.start('林顾问','operate',0,13);
+  reference.stop('kept',0,13);
+  const weak=reference.sign({actor:'林顾问'}).record;
+  const independent=operator(model,'wide');
+  independent.choose('loop','gestures');
+  const strong=independent.sign().record;
+  const first=model.comparison(weak,strong);
+  assert.equal(first.outcome,'insufficient');
+  assert.deepEqual(first.independence,{left:false,right:true});
+  assert.deepEqual(first.conclusions.left,{independent:false,missing:1,missingValid:0});
+  assert.deepEqual(first.conclusions.right,{independent:true,missing:0,missingValid:0});
+  const reverse=model.comparison(strong,weak);
+  assert.equal(reverse.outcome,'insufficient');
+});
+
+test('handoff receipt replay and revision checks traverse the assist entries',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  const first=op.start('林顾问','operate',4,10);
+  refused('stale',()=>model.dispatch('south','assist-end','south-other',
+    {revision:0,outcome:'returned',from:4,through:10}));
+  const retry=model.dispatch('south','assist-begin','south-order-2',
+    {revision:1,advisor:'林顾问',kind:'operate',from:4,through:10});
+  assert.deepEqual(retry,{...first,reused:true});
+  const end=op.stop('returned',4,10);  assert.equal(model.work('south').revision,3);
+  assert.equal(model.timeline('south').at(-1).kind,'assist-end');
+  assert.equal(model.assist('south').revision,3);
+});
+
+test('explanation-only handoff cannot leave the unit with the advisor',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  op.start('张顾问','explain',0,22);
+  refused('assist_outcome',()=>op.stop('kept',0,22));
+  op.stop('returned',0,22);
+  assert.equal(model.work('south').state,'held');
+});
+
+test('assist view names who can submit and exposes shortfall before signing',t=>{
+  const model=fixture(t);
+  const op=operator(model,'south');
+  op.choose('loop','gestures');
+  const view=model.assist('south');
+  assert.equal(view.allowed,true);
+  assert.deepEqual(view.eligible,[{actor:'subject',completion:'independent'}]);
+  op.start('林顾问','operate',0,13);
+  const open=model.assist('south');
+  assert.equal(open.open,'A1');
+  assert.deepEqual(open.eligible,[{actor:'林顾问',completion:'reference'}]);
+  assert.deepEqual(open.independence.shortfall,{samples:1,valid:0});
+  op.stop('returned',0,13);
+  const returned=model.assist('south');
+  assert.deepEqual(returned.eligible,[]);
+  assert.equal(returned.independence.sufficient,false);
 });

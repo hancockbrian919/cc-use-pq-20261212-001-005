@@ -2,9 +2,19 @@ import {heading,item,list,p} from './dom.js';
 
 export const outcomes={valid:'有效',missed:'无响应',quality:'信号弱',late:'响应超时'};
 export function showSample(host,data) {
+  const independent=data.shortfall
+    ? p('排除顾问操作的独立样本还差 '+data.shortfall.samples+' 条（有效还差 '+
+        data.shortfall.valid+' 条），具名协助不能补齐。',{class:data.sufficient?'hint':'problem'})
+    : null;
+  const reference=data.eligible?.some(entry=>entry.completion==='reference')
+    ? p(data.referenceSufficient?'本段可由具名顾问签署参考记录（不计入独立门槛）。'
+        :'本段仍不足签署参考记录。',{class:data.referenceSufficient?'hint':'problem'})
+    : null;
   host.replaceChildren(heading(3,'采样结果',{'data-evidence':String(data.sufficient)}),
     p('纳入 '+data.considered+' 条 · 覆盖 '+data.coverage+'%'),
     p(data.sufficient?'满足签发条件':'请扩大采样范围或重新试用。',{class:data.sufficient?'hint':'problem'}),
+    ...(independent?[independent]:[]),
+    ...(reference?[reference]:[]),
     p('有效 '+data.counts.valid+' · 无响应 '+data.counts.missed+' · 信号弱 '+data.counts.quality+
       ' · 超时 '+data.counts.late),
     heading(4,'分段表现'),

@@ -38,7 +38,7 @@ function reading(model,path,params) {
   if (path==='/api/compare') return model.comparison(params.get('left'),params.get('right'));
   const record=path.match(/^\/api\/record\/([a-z]+-\d+)$/);
   if (record) return model.signed(record[1]);
-  const match=path.match(/^\/api\/room\/([a-z]+)(?:\/(devices|sample|timeline))?$/);
+  const match=path.match(/^\/api\/room\/([a-z]+)(?:\/(devices|sample|timeline|assist))?$/);
   ensure(match,404,'route','没有此查询入口');
   const [,id,feature]=match;
   if (feature==='devices') return model.devices(id,params.get('scenario'));
@@ -46,6 +46,7 @@ function reading(model,path,params) {
     from:params.has('from')?Number(params.get('from')):NaN,
     through:params.has('through')?Number(params.get('through')):NaN,
   });
+  if (feature==='assist') return model.assist(id);
   if (feature==='timeline') return model.timeline(id);
   return model.work(id);
 }
@@ -73,7 +74,7 @@ export function http(model,directory) {
       const url=new URL(req.url,'http://localhost');
       const path=url.pathname;
       if (req.method==='POST') {
-        const match=path.match(/^\/api\/room\/([a-z]+)\/(choose|window|cancel|sign)$/);
+        const match=path.match(/^\/api\/room\/([a-z]+)\/(choose|window|cancel|sign|assist-begin|assist-end)$/);
         ensure(match,404,'route','没有此办理入口');
         const value=model.dispatch(match[1],match[2],req.headers['x-operation'],await body(req));
         return json(res,value.reused?200:201,value);

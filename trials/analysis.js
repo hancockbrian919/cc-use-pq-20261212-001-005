@@ -29,9 +29,10 @@ function aggregate(rows) {
   };
 }
 
-export function observations(scenario,device,window) {
+function collect(scenario,device,window,excluded=[]) {
   const source=demoSignals(scenario,device);
-  const included=source.filter(row=>row.second>=window.from && row.second<window.through)
+  const included=source.filter(row=>row.second>=window.from && row.second<window.through &&
+      !excluded.some(segment=>row.second>=segment.from && row.second<segment.through))
     .map(row=>({...row,result:classify(row,scenario)}));
   const outcome=aggregate(included);
   return {
@@ -40,6 +41,29 @@ export function observations(scenario,device,window) {
     ...outcome,
     coverage:quotient(included.length,source.length),
     sufficient:outcome.considered>=scenario.minSamples && outcome.counts.valid>=Math.ceil(scenario.minSamples/2),
+  };
+}
+
+export function observations(scenario,device,window) {
+  return collect(scenario,device,window);
+}
+
+// Advisor-touched seconds are removed from the evidence the subject can claim.
+// Segments where the advisor only explained count exactly like subject operation.
+export function independence(scenario,device,window,segments=[]) {
+  const touched=segments.filter(segment=>segment.kind==='operate')
+    .map(({from,through})=>({from,through}));
+  const result=collect(scenario,device,window,touched);
+  const source=demoSignals(scenario,device);
+  return {
+    ...result,
+    excluded:touched.length,
+    omitted:source.filter(row=>row.second>=window.from&&row.second<window.through&&
+      touched.some(segment=>row.second>=segment.from&&row.second<segment.through)).length,
+    shortfall:{
+      samples:Math.max(0,scenario.minSamples-result.considered),
+      valid:Math.max(0,Math.ceil(scenario.minSamples/2)-result.counts.valid),
+    },
   };
 }
 
@@ -54,7 +78,8 @@ function evidenceDelta(left,right) {
   });
 }
 
-function outcome(left,right) {
+function outcome(left,right,leftIndependent,rightIndependent) {
+  if (!leftIndependent||!rightIndependent) return 'insufficient';
   if (!left.sufficient || !right.sufficient) return 'insufficient';
   if (left.successRate!==right.successRate) return left.successRate>right.successRate?'left':'right';
   if (left.medianLatency!==right.medianLatency) return left.medianLatency<right.medianLatency?'left':'right';
@@ -67,14 +92,17 @@ export function compareRuns(left,right) {
   if (!compatible) return {comparable:false,reason:'两次签发采用的任务或采样区间不同'};
   const a=left.summary;
   const b=right.summary;
+  const leftIndependent=left.independence?.sufficient!==false;
+  const rightIndependent=right.independence?.sufficient!==false;
   return {
     comparable:true,
-    outcome:outcome(a,b),
+    outcome:outcome(a,b,leftIndependent,rightIndependent),
     common:a.included.length,
     numberOfSharedSuccesses:evidenceDelta(a,b).filter(row=>row.lagDifference!==null).length,
     rows:evidenceDelta(a,b),
     rates:{left:a.successRate,right:b.successRate},
     latency:{left:a.medianLatency,right:b.medianLatency},
+    independence:{left:leftIndependent,right:rightIndependent},
   };
 }
 
